@@ -1,0 +1,5 @@
+numpy==1.26.4
+opencv-python==4.13.0.90
+scipy==1.15.3
+Pillow==9.5.0
+transformers==5.5.0
