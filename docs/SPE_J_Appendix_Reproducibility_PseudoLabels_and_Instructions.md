@@ -243,6 +243,11 @@ used in the main experiment. The recorded inference settings are:
 
 The inference command is:
 
+The following command is the recorded command from the full experiment
+environment. The `instruct_pix2pix/` implementation and the referenced model
+checkpoints are not included in this focused reproducibility repository, so
+this command is a provenance record and is not directly runnable here.
+
 ```bash
 python instruct_pix2pix/inference_mask_control.py \
   --model_dir runs/instruct_pix2pix/run_nomask_instances_filtered \
@@ -364,3 +369,99 @@ PyTorch 2.6.0+cu124, CUDA 12.4, Diffusers 0.37.1, OpenCV 4.13.0, and NumPy
 1.26.4. API keys and other credentials must be supplied through environment
 variables or a private local configuration and must not be included in a paper
 supplement or public repository.
+
+## S10. Reproduction commands and outputs
+
+This section provides the public entry points for reproducing the fixed
+pseudo-label and instruction-generation configurations described above.
+
+### S10.1. Pseudo-label extraction
+
+The production entry point is
+`pipeline_core/scripts/build_path_connected_pseudo_labels.py`. To avoid
+confusing historical script defaults with the configuration used in the
+paper, run it through the fixed-configuration wrapper:
+
+```bash
+export DATA_DIR=dataset/voc_fracture_instances_analyzed_filtered_edited_pairs_lama
+export GENERATED_DIR=runs/instruct_pix2pix/<run>/generated
+export OUTPUT_DIR=dataset/pseudo_labels_<run>
+export SPLIT_FILE=splits/test.txt
+export PYTHON=python
+bash run_reproducibility_pseudo_labels.sh
+```
+
+The wrapper fixes the fusion weights to `(0.40, 0.40, 0.20)`, the agreement
+term to `0.15`, Sato scales to `1/2/3/4` pixels, Gabor to 12 orientations and
+three scales, the anchor probability threshold to `0.38`, the path search to
+8-neighbor Dijkstra, spline smoothing to `0.25`, and the local radius range to
+`2--6` pixels. The actual runtime parameters are recorded in
+`build_summary.json`.
+
+The output directory contains `probability/`, `anchors/`, `paths/`, `masks/`,
+`qc_overlay/`, `labels/`, `pseudo_index.json`, and `build_summary.json`.
+These files allow the soft responses, anchors, connecting paths, quality
+control overlays, and final masks to be inspected stage by stage.
+
+### S10.2. Attribute-conditioned instruction generation
+
+Instructions are generated with
+`pipeline_core/scripts/generate_five_nomask_prompts_per_pair_llm.py`.
+The public repository does not store API keys; provide credentials through
+environment variables:
+
+```bash
+export LLM_API_KEY='<your-key>'
+export LLM_API_BASE='https://api.moonshot.cn/v1'
+export LLM_MODEL='moonshot-v1-8k'
+
+python pipeline_core/scripts/generate_five_nomask_prompts_per_pair_llm.py \
+  --dataset-root dataset/voc_fracture_edited_pairs_lama_dilate5 \
+  --temperature 0.2 \
+  --max-retries 3 \
+  --selection-seed 42
+```
+
+For each sample, the script requests five English candidate prompts and
+validates fracture count, supported attributes, aperture/dip/direction/
+continuity semantics, numerical angles, complete direction names, forbidden
+ROI/mask and electrical-property wording, and the 77-token CLIP limit. Failed
+responses are retried with validation feedback. If all retries fail, the
+script uses a deterministic template fallback when enabled. The final
+candidate is selected with `selection-seed=42`.
+
+Existing prompts can be audited without an API call:
+
+```bash
+python pipeline_core/scripts/generate_five_nomask_prompts_per_pair_llm.py \
+  --dataset-root dataset/voc_fracture_edited_pairs_lama_dilate5 \
+  --validate-only
+```
+
+The validation summary is written to
+`prompt_5_nomask_validation_summary.json` in the dataset directory. Text-level
+validation only establishes that the prompt is faithful to the metadata; the
+generated image must be evaluated separately with the image-level procedure
+in S8.2. For example:
+
+```bash
+python evaluation/attribute_consistency/evaluate_attribute_consistency.py \
+  --data_root "$DATA_DIR" \
+  --split_file "$SPLIT_FILE" \
+  --pseudo_root "$OUTPUT_DIR" \
+  --generated_image_dir "$GENERATED_DIR" \
+  --output_dir runs/evaluation/attribute_consistency/<run> \
+  --target_source recompute_label \
+  --aperture_bins 4 10
+```
+
+### S10.3. Security and data handling
+
+- Do not commit `llm_api.json`, API keys, restricted borehole-image data, or any
+  other credentials.
+- `llm_api.example.json` is illustrative only and must contain no sensitive
+  values. Environment variables are preferred for real API calls.
+- Pseudo-labels are outputs of a fixed post-processing protocol, not
+  independent manual pixel-level ground truth. Path completion can increase
+  mask connectivity; continuity results should therefore be interpreted as
+  measurements of the complete generation--extraction pipeline.
